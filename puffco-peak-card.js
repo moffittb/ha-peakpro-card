@@ -3,6 +3,30 @@ const ACTIVE = new Set(["preheating", "ready", "finishing"]);
 const BOOSTABLE = new Set(["preheating", "ready"]);
 const STARTABLE = new Set(["idle"]);
 const UNKNOWN = new Set(["unknown", "unavailable", ""]);
+const PROFILE_SLOTS = [1, 2, 3, 4];
+// Chamber telemetry is not an exterior temperature or a safe-touch rating.
+const WARM_C = 35;
+const HOT_C = 45;
+const MAX_TEMP_AGE_MS = 120000;
+function durationSeconds(entity) {
+  const value = Number(entity?.state);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const unit = entity.attributes?.unit_of_measurement || "s";
+  const multiplier = { ms: 0.001, s: 1, sec: 1, min: 60, h: 3600 }[unit];
+  return multiplier ? value * multiplier : null;
+}
+function clock(seconds) {
+  const value = Math.ceil(Math.max(0, seconds));
+  return Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0");
+}
+function temperatureC(entity) {
+  const value = Number(entity?.state);
+  if (!Number.isFinite(value)) return null;
+  const unit = entity.attributes?.unit_of_measurement;
+  if (unit === "°C") return value;
+  if (unit === "°F") return (value - 32) * 5 / 9;
+  return null;
+}
 const PROFILE_FIELDS = {
   name: ["text", "Name"],
   temperature: ["number", "Temperature"],
@@ -52,6 +76,23 @@ const STYLE = `
     font:inherit; padding:8px; width:100%; min-width:0; min-height:40px; }
   select:disabled,input:disabled,button:disabled { opacity:.47; cursor:default; }
   .profile-control { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:12px; }
+  .preset-values { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0; }
+  .preset-values div { display:grid; gap:4px; background:#292d22; border:1px solid #494936;
+    border-radius:10px; padding:9px 11px; min-width:0; }
+  .preset-values dd { margin:0; font:600 17px ui-monospace,monospace; overflow-wrap:anywhere; }
+  .session-panel { display:grid; gap:9px; }
+  .session-time { color:#ead7a7; font:600 21px/1 ui-monospace,monospace; }
+  .session-track { height:8px; border-radius:8px; overflow:hidden; background:#494637; }
+  .session-fill { height:100%; width:100%; background:linear-gradient(90deg,#acb67d,#f3bc68);
+    transform-origin:left; transition:transform .25s linear; }
+  .thermal { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:9px;
+    padding:9px 11px; border:1px solid #575344; border-radius:10px; color:#ded5c1; }
+  .thermal[data-level=cool] { border-color:#657c53; color:#d2dfa9; }
+  .thermal[data-level=warm] { border-color:#8c6c40; color:#f3ce91; }
+  .thermal[data-level=hot] { border-color:#a55e51; color:#f5bbb0; }
+  .thermal strong { display:block; font-size:13px; }
+  .thermal .muted { display:block; margin-top:2px; }
+  @media (prefers-reduced-motion:reduce) { .session-fill { transition:none; } }
   .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   button { font:600 13px/1.2 system-ui,sans-serif; color:#f4ead9; background:#373a2e;
     border:1px solid #615a47; border-radius:10px; padding:9px 7px; min-height:42px; cursor:pointer;
@@ -91,7 +132,20 @@ const html = `<style>${STYLE}</style><ha-card><section class="shell">
     <div><div class="dial-label">Chamber temperature</div><div class="reading"><span id="temp"></span><small id="temp-unit"></small></div><div class="target" id="target"></div></div>
     <div class="battery"><div class="dial-label">Battery</div><strong id="battery"></strong><progress id="battery-bar" max="100" aria-label="Battery charge"></progress><div class="muted" id="charge"></div></div>
   </section>
+  <div class="thermal" id="thermal">
+    <ha-icon id="thermal-icon" icon="mdi:thermometer" aria-hidden="true"></ha-icon>
+    <div><strong id="thermal-label"></strong><span class="muted" id="thermal-note"></span></div>
+  </div>
   <label class="profile-control"><span class="label">Heat profile</span><select id="profile"></select></label>
+  <dl class="preset-values" aria-label="Selected profile settings">
+    <div><dt class="label">Preset temperature</dt><dd id="preset-temp">—</dd></div>
+    <div><dt class="label">Preset duration</dt><dd id="preset-duration">—</dd></div>
+  </dl>
+  <section class="session-panel" id="session-panel" aria-label="Estimated session timer" hidden>
+    <div class="row"><span class="label" id="timer-label"></span><span class="session-time" id="timer-value"></span></div>
+    <div class="session-track" id="timer-track" role="progressbar" aria-label="Estimated session time remaining"
+      aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="session-fill" id="timer-fill"></div></div>
+  </section>
   <div class="actions">${actionMarkup.slice(0,4).join("")}</div>
   <details><summary>Device settings</summary><div class="details">
     <div class="actions"><button type="button" id="lantern"></button><button type="button" id="stealth"></button></div>
@@ -173,7 +227,18 @@ class PuffcoPeakCard extends HTMLElement {
     this.update();
   }
   set hass(hass) { this._hass = hass; this.update(); }
-  getCardSize() { return 7; }
+  connectedCallback() {
+    this.clockInterval ??= window.setInterval(() => {
+      if (!this.config) return;
+      this.updateTimer();
+      this.updateThermal();
+    }, 1000);
+  }
+  disconnectedCallback() {
+    window.clearInterval(this.clockInterval);
+    this.clockInterval = undefined;
+  }
+  getCardSize() { return 9; }
   get(id) { return this.shadowRoot.getElementById(id); }
   entity(domain, key) {
     const id = `${domain}.${this.config?.prefix || "puffco_peak"}${key ? "_" + key : ""}`;
@@ -286,8 +351,122 @@ class PuffcoPeakCard extends HTMLElement {
       }
     });
   }
+  selectedSlot() {
+    const profile = this.entity("select", "heat_profile");
+    if (!this.live(profile)) return null;
+    const options = profile.attributes?.options || [];
+    if (options.filter((name) => name === profile.state).length !== 1) return null;
+    const matching = PROFILE_SLOTS.filter((slot) =>
+      this.entity("text", `profile_${slot}_name`)?.state === profile.state);
+    if (matching.length === 1) return matching[0];
+    if (matching.length > 1) return null;
+    // The integration emits all four options in slot order. Refuse conflicting
+    // names if a partially loaded or renamed profile no longer lines up.
+    if (options.length !== PROFILE_SLOTS.length) return null;
+    const compatible = PROFILE_SLOTS.every((slot) => {
+      const name = this.entity("text", `profile_${slot}_name`);
+      return !this.live(name) || name.state === options[slot - 1];
+    });
+    return compatible ? options.indexOf(profile.state) + 1 : null;
+  }
+  updatePreset() {
+    const slot = this.selectedSlot();
+    const temperature = slot && this.entity("number", `profile_${slot}_temperature`);
+    const duration = slot && this.entity("number", `profile_${slot}_duration`);
+    const seconds = durationSeconds(duration);
+    this.text("preset-temp", this.format(temperature));
+    this.text("preset-duration", seconds === null ? "—" : clock(seconds));
+  }
+  syncSession() {
+    const mode = this.mode();
+    if (!ACTIVE.has(mode)) {
+      this.session = undefined;
+      return;
+    }
+    const transition = Date.parse(this.entity("sensor", "operating_state")?.last_changed);
+    if (!this.session || (mode === "preheating" && this.session.mode !== mode)) {
+      this.session = {
+        mode, slot: this.selectedSlot(), started: null, duration: null, boost: null,
+        added: 0, observedBoosts: new Set(),
+      };
+    }
+    const session = this.session;
+    session.mode = mode;
+    session.slot ??= this.selectedSlot();
+    if (session.slot) {
+      session.duration ??= durationSeconds(this.entity("number", `profile_${session.slot}_duration`));
+      session.boost ??= durationSeconds(this.entity("number", `profile_${session.slot}_boost_time`));
+    }
+    if (mode === "preheating" && Number.isFinite(transition)) session.preheatStarted ??= transition;
+    if (mode === "ready" && Number.isFinite(transition)) session.started ??= transition;
+    const boostStamp = Date.parse(this.entity("button", "add_time")?.state);
+    const since = session.preheatStarted ?? session.started;
+    if (BOOSTABLE.has(mode) && Number.isFinite(boostStamp) && Number.isFinite(since) &&
+        boostStamp >= since && session.boost && !session.observedBoosts.has(boostStamp)) {
+      session.observedBoosts.add(boostStamp);
+      session.added += session.boost;
+    }
+  }
+  updateTimer() {
+    const session = this.session;
+    this.get("session-panel").hidden = !session;
+    if (!session) return;
+    const total = session.duration === null ? null : session.duration + session.added;
+    let label = "Estimated time left";
+    let remaining = null;
+    if (session.mode === "preheating") {
+      label = "Preheating · timer queued";
+      remaining = total;
+    } else if (session.mode === "finishing") {
+      label = "Finishing";
+      remaining = total === null ? null : 0;
+    } else if (total !== null && session.started !== null) {
+      remaining = Math.max(0, total - Math.max(0, (Date.now() - session.started) / 1000));
+      if (remaining === 0) label = "Estimate elapsed · device still active";
+    } else {
+      label = "Session time unavailable";
+    }
+    this.text("timer-label", label);
+    this.text("timer-value", remaining === null ? "—" : clock(remaining));
+    const track = this.get("timer-track");
+    const fraction = remaining === null || !total ? null : Math.min(1, remaining / total);
+    track.hidden = fraction === null;
+    if (fraction === null) return;
+    track.setAttribute("aria-valuenow", String(Math.round(fraction * 100)));
+    this.get("timer-fill").style.transform = `scaleX(${fraction})`;
+  }
+  updateThermal() {
+    const entity = this.entity("sensor", "heater_temperature");
+    const celsius = temperatureC(entity);
+    const sampleTime = Date.parse(entity?.last_reported || entity?.last_updated);
+    const fresh = this.online() && celsius !== null && Number.isFinite(sampleTime)
+      && Date.now() - sampleTime <= MAX_TEMP_AGE_MS;
+    let level = "unknown", label = "Heat status unavailable",
+      note = "Let the chamber cool fully before handling.";
+    if (ACTIVE.has(this.mode()) || (fresh && celsius >= HOT_C)) {
+      level = "hot";
+      label = "Hot · avoid touching the chamber";
+      note = "Let it cool fully before handling.";
+    } else if (fresh && celsius >= WARM_C) {
+      level = "warm";
+      label = "Warm chamber reading";
+      note = "Give it more time to cool before handling.";
+    } else if (fresh) {
+      level = "cool";
+      label = "Cool chamber reading";
+      note = "Check the device before handling. This is a chamber reading only.";
+    }
+    this.get("thermal").dataset.level = level;
+    this.get("thermal-icon").setAttribute("icon", level === "hot" ? "mdi:alert-outline" : "mdi:thermometer");
+    this.text("thermal-label", label);
+    this.text("thermal-note", note);
+  }
   update() {
     if (!this.config) return;
+    this.updatePreset();
+    this.syncSession();
+    this.updateTimer();
+    this.updateThermal();
     const active = ACTIVE.has(this.mode());
     const online = this.online();
     this.text("title", this.config.title);
@@ -296,7 +475,7 @@ class PuffcoPeakCard extends HTMLElement {
     const temp = this.entity("sensor", "heater_temperature");
     this.text("temp", this.live(temp) ? temp.state : "—");
     this.text("temp-unit", this.live(temp) ? temp.attributes?.unit_of_measurement || "" : "");
-    this.text("target", "Target " + this.format(this.entity("sensor", "target_temperature")));
+    this.text("target", "Live target " + this.format(this.entity("sensor", "target_temperature")));
     const battery = this.entity("sensor", "battery");
     this.text("battery", this.format(battery));
     const batteryValue = Number(battery?.state);
