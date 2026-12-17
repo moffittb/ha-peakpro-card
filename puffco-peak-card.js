@@ -214,7 +214,7 @@ class PuffcoPeakCard extends HTMLElement {
   }
   canPress(action) {
     const state = this.entity("button", action);
-    if (!this.live(state) || this.pending.has(action)) return false;
+    if (!state || state.state === "unavailable" || this.pending.has(action)) return false;
     if (action === "stop") return true;
     if (!this.online() || this.pending.has("stop")) return false;
     if (action === "start") {
