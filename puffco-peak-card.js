@@ -1,0 +1,363 @@
+/* Puffco Peak dashboard card. Install as a Home Assistant JavaScript module. */
+const ACTIVE = new Set(["preheating", "ready", "finishing"]);
+const BOOSTABLE = new Set(["preheating", "ready"]);
+const STARTABLE = new Set(["idle"]);
+const UNKNOWN = new Set(["unknown", "unavailable", ""]);
+const PROFILE_FIELDS = {
+  name: ["text", "Name"],
+  temperature: ["number", "Temperature"],
+  duration: ["number", "Duration"],
+  boost_temperature: ["number", "Boost temperature"],
+  boost_time: ["number", "Boost time"],
+};
+const DIAGNOSTICS = {
+  chamber: "Chamber", charge_source: "Charge source",
+  battery_temperature: "Battery temperature", battery_voltage: "Battery voltage",
+  battery_current: "Battery current", heater_power: "Heater power",
+  dabs_remaining: "Dabs remaining", dabs_per_day: "Dabs per day",
+  total_heat_cycles: "Total cycles", total_heating_time: "Total heating time",
+};
+const ACTIONS = {
+  start: ["Start", "mdi:play"],
+  stop: ["Stop", "mdi:stop"],
+  add_time: ["Add time", "mdi:timer-plus-outline"],
+  add_temperature: ["Add temp", "mdi:thermometer-plus"],
+  power_off: ["Power off", "mdi:power"],
+};
+const STYLE = `
+  :host { display:block; color-scheme:dark; container-type:inline-size; }
+  ha-card { color:#f4ead9; background:linear-gradient(155deg,#303027,#181b17 75%);
+    border:1px solid #534b3a; border-radius:20px; overflow:hidden; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  .shell { padding:20px; display:grid; gap:17px; }
+  header,.titleline,.row,.statusline { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  h2 { font-family:Georgia,serif; font-weight:normal; font-size:clamp(24px,6cqi,34px); line-height:1.1; margin:0; }
+  .status { display:flex; align-items:center; gap:7px; color:#e7c28a; font-size:12px; text-align:right; }
+  .lamp { width:9px; height:9px; border-radius:50%; background:#b3ad99; flex:none; }
+  .lamp[data-mode=active] { background:#ffb35d; box-shadow:0 0 9px #f9a747aa; }
+  .lamp[data-mode=idle] { background:#cadf98; }
+  .lamp[data-mode=offline] { background:#eea295; }
+  .display { background:#111610; border:1px solid #494b36; border-radius:14px; padding:15px;
+    display:grid; grid-template-columns:1.6fr 1fr; align-items:center; gap:12px; }
+  .dial-label,.label { font-size:11px; text-transform:uppercase; letter-spacing:.1em; color:#d4c4a7; }
+  .reading { color:#e7edaf; font:600 clamp(28px,9cqi,47px)/1.1 ui-monospace,monospace;
+    font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .reading small { font-size:.48em; margin-left:3px; }
+  .target,.muted { color:#c8bea9; font-size:12px; }
+  .battery { border-left:1px solid #474e36; padding-left:12px; min-width:0; }
+  .battery strong { color:#dde5ae; font:600 20px ui-monospace,monospace; }
+  progress { width:100%; height:7px; margin:5px 0; accent-color:#c4cf8c; }
+  select,input { background:#20241c; color:#f4ead9; border:1px solid #625a45; border-radius:8px;
+    font:inherit; padding:8px; width:100%; min-width:0; min-height:40px; }
+  select:disabled,input:disabled,button:disabled { opacity:.47; cursor:default; }
+  .profile-control { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:12px; }
+  .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { font:600 13px/1.2 system-ui,sans-serif; color:#f4ead9; background:#373a2e;
+    border:1px solid #615a47; border-radius:10px; padding:9px 7px; min-height:42px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; gap:7px; }
+  button:not(:disabled):hover { filter:brightness(1.18); }
+  button.start { background:#d5b17d; border-color:#e5c499; color:#242117; }
+  button.stop { background:#4b2926; border-color:#a16f63; }
+  ha-icon { --mdc-icon-size:17px; }
+  button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible {
+    outline:2px solid #edcb8c; outline-offset:2px; }
+  details { border-top:1px solid #56503e; }
+  summary { padding:10px 0 0; cursor:pointer; font-weight:600; color:#e7d6b6; }
+  .details { display:grid; gap:10px; margin-top:10px; }
+  .fields { display:grid; gap:9px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .fields label { display:grid; align-content:start; gap:4px; color:#eddfc5; font-size:12px; }
+  .fields label:first-child { grid-column:1/-1; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:7px 14px; margin:0; }
+  .stats div { display:grid; gap:2px; }
+  .stats dt { color:#c8bea9; font-size:12px; }
+  .stats dd { margin:0; font-variant-numeric:tabular-nums; }
+  #notice { min-height:1.2em; margin:0; font-size:12px; color:#e8d2aa; }
+  #notice[data-level=error] { color:#ffb6a9; }
+  @container (max-width:310px) { .shell { padding:13px; } .display { padding:10px; gap:8px; }
+    .battery { padding-left:8px; } .profile-control { grid-template-columns:1fr; gap:5px; }
+    button { gap:4px; } }
+`;
+const actionMarkup = Object.entries(ACTIONS).map(([key,[label,icon]]) =>
+  `<button type="button" class="${key}" data-action="${key}"><ha-icon icon="${icon}"></ha-icon>${label}</button>`);
+const fieldsMarkup = Object.entries(PROFILE_FIELDS).map(([key,[domain,label]]) =>
+  `<label><span>${label}<span data-unit="${key}"></span></span><input
+    name="${key}" type="${domain === "text" ? "text" : "number"}" autocomplete="off"></label>`).join("");
+const statMarkup = Object.entries(DIAGNOSTICS).map(([key,label]) =>
+  `<div data-stat-row="${key}"><dt>${label}</dt><dd data-stat="${key}">—</dd></div>`).join("");
+const html = `<style>${STYLE}</style><ha-card><section class="shell">
+  <header><h2 id="title"></h2><div class="status"><span class="lamp" id="lamp"></span><span id="status"></span></div></header>
+  <section class="display" aria-label="Live readings">
+    <div><div class="dial-label">Chamber temperature</div><div class="reading"><span id="temp"></span><small id="temp-unit"></small></div><div class="target" id="target"></div></div>
+    <div class="battery"><div class="dial-label">Battery</div><strong id="battery"></strong><progress id="battery-bar" max="100" aria-label="Battery charge"></progress><div class="muted" id="charge"></div></div>
+  </section>
+  <label class="profile-control"><span class="label">Heat profile</span><select id="profile"></select></label>
+  <div class="actions">${actionMarkup.slice(0,4).join("")}</div>
+  <details><summary>Device settings</summary><div class="details">
+    <div class="actions"><button type="button" id="lantern"></button><button type="button" id="stealth"></button></div>
+    <form id="brightness-form" class="row"><label for="brightness">LED brightness</label><input id="brightness" type="number" style="max-width:100px"><button type="submit" id="brightness-save">Set</button></form>
+    ${actionMarkup[4]}
+  </div></details>
+  <details><summary>Edit heat profiles</summary><div class="details">
+    <label class="profile-control"><span class="label">Profile slot</span><select id="slot">
+      <option value="1">Slot 1</option><option value="2">Slot 2</option><option value="3">Slot 3</option><option value="4">Slot 4</option>
+    </select></label>
+    <form id="profile-form" class="details"><div class="fields">${fieldsMarkup}</div>
+      <div class="row"><button type="button" id="discard">Discard edits</button><button type="submit" id="save">Save profile</button></div>
+    </form>
+  </div></details>
+  <details><summary>Diagnostics</summary><div class="details">
+    <dl class="stats">${statMarkup}</dl><div class="muted" id="no-stats" hidden>No diagnostic readings available.</div>
+  </div></details>
+  <p id="notice" role="status" aria-live="polite"></p>
+</section></ha-card>`;
+
+class PuffcoPeakCard extends HTMLElement {
+  static getStubConfig() { return { title: "Puffco Peak" }; }
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this.shadowRoot.innerHTML = html;
+    this.profileSlot = "1";
+    this.dirty = new Map();
+    this.pending = new Set();
+    this.get("profile").addEventListener("change", (e) => this.selectProfile(e.target.value));
+    this.get("slot").addEventListener("change", (e) => {
+      if (this.dirty.size && !window.confirm("Discard unsaved profile edits?")) {
+        e.target.value = this.profileSlot;
+        return;
+      }
+      this.profileSlot = e.target.value;
+      this.dirty.clear();
+      this.update();
+    });
+    this.shadowRoot.querySelectorAll("[data-action]").forEach((el) =>
+      el.addEventListener("click", () => this.press(el.dataset.action)));
+    for (const [id, domain, key] of [["lantern","light","lantern"],["stealth","switch","stealth_mode"]]) {
+      this.get(id).addEventListener("click", () => {
+        const state = this.entity(domain, key);
+        if (!this.live(state) || !this.online()) return;
+        this.run(id, "Setting " + id, () =>
+          this.call(domain, state.state === "on" ? "turn_off" : "turn_on", state));
+      });
+    }
+    this.get("brightness-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const state = this.entity("number", "led_brightness");
+      const value = this.get("brightness").valueAsNumber;
+      if (this.live(state) && this.online() && Number.isFinite(value)) {
+        this.run("brightness", "Setting brightness", () => this.call("number", "set_value", state, { value }));
+      }
+    });
+    const form = this.get("profile-form");
+    form.addEventListener("input", (e) => {
+      if (!(e.target.name in PROFILE_FIELDS)) return;
+      const [domain] = PROFILE_FIELDS[e.target.name];
+      const state = this.entity(domain, `profile_${this.profileSlot}_${e.target.name}`);
+      if (state?.state === e.target.value) this.dirty.delete(e.target.name);
+      else this.dirty.set(e.target.name, e.target.value);
+      this.update();
+    });
+    form.addEventListener("submit", (e) => { e.preventDefault(); this.saveProfile(); });
+    this.get("discard").addEventListener("click", () => {
+      this.dirty.clear();
+      this.shadowRoot.activeElement?.blur();
+      this.update();
+    });
+  }
+  setConfig(config) {
+    if (config.prefix !== undefined && (typeof config.prefix !== "string" || !/^[a-z0-9_]+$/.test(config.prefix))) {
+      throw new Error("prefix must be a Home Assistant entity ID prefix");
+    }
+    this.config = { title: "Puffco Peak", prefix: "puffco_peak", ...config };
+    this.update();
+  }
+  set hass(hass) { this._hass = hass; this.update(); }
+  getCardSize() { return 7; }
+  get(id) { return this.shadowRoot.getElementById(id); }
+  entity(domain, key) {
+    const id = `${domain}.${this.config?.prefix || "puffco_peak"}${key ? "_" + key : ""}`;
+    return this._hass?.states?.[id];
+  }
+  live(entity) { return Boolean(entity && !UNKNOWN.has(entity.state)); }
+  online() { return this.live(this.entity("sensor", "operating_state")); }
+  mode() { return this.entity("sensor", "operating_state")?.state || ""; }
+  format(entity) {
+    if (!this.live(entity)) return "—";
+    return [entity.state.replaceAll("_"," "),entity.attributes?.unit_of_measurement].filter(Boolean).join(" ");
+  }
+  text(id, value) {
+    const element = this.get(id);
+    if (element.textContent !== value) element.textContent = value;
+  }
+  notice(message, level = "info") {
+    this.text("notice", message);
+    this.get("notice").dataset.level = level;
+  }
+  call(domain, service, entity, data = {}) {
+    return this._hass.callService(domain, service, { entity_id: entity.entity_id, ...data });
+  }
+  async run(key, label, callback) {
+    if (this.pending.has(key)) return;
+    this.pending.add(key);
+    this.notice(label + "…");
+    this.update();
+    try {
+      await callback();
+      this.notice(label + " · request sent");
+    } catch (error) {
+      this.notice(error?.message || String(error), "error");
+    } finally {
+      this.pending.delete(key);
+      this.update();
+    }
+  }
+  canPress(action) {
+    const state = this.entity("button", action);
+    if (!this.live(state) || this.pending.has(action)) return false;
+    if (action === "stop") return true;
+    if (!this.online() || this.pending.has("stop")) return false;
+    if (action === "start") {
+      const profile = this.entity("select","heat_profile");
+      return STARTABLE.has(this.mode()) && this.live(profile)
+        && (profile.attributes?.options || []).includes(profile.state)
+        && !this.pending.size;
+    }
+    if (action === "add_time" || action === "add_temperature") {
+      return BOOSTABLE.has(this.mode()) && !this.pending.size;
+    }
+    return !this.pending.size;
+  }
+  press(action) {
+    if (!this.canPress(action)) return;
+    const profile = this.entity("select", "heat_profile");
+    if (action === "start" &&
+      !window.confirm(`Start heating with “${profile.state}”? Confirm that you are beside the Peak.`)) return;
+    if (action === "power_off" && !window.confirm("Power off the Peak?")) return;
+    return this.run(action, ACTIONS[action][0], () => this.call("button", "press", this.entity("button", action)));
+  }
+  selectProfile(option) {
+    const profile = this.entity("select", "heat_profile");
+    if (this.canEdit() && this.live(profile) && (profile.attributes?.options || []).includes(option)) {
+      this.run("profile", "Selecting profile", () =>
+        this.call("select", "select_option", profile, { option }));
+    }
+  }
+  canEdit() { return this.online() && !ACTIVE.has(this.mode()) && !this.pending.size; }
+  syncInput(input, state) {
+    if (this.shadowRoot.activeElement !== input) input.value = this.live(state) ? state.state : "";
+    if (input.type === "number") {
+      for (const key of ["min", "max", "step"]) {
+        const val = state?.attributes?.[key];
+        if (Number.isFinite(val)) input.setAttribute(key, String(val));
+        else if (key === "step") input.step = "any";
+        else input.removeAttribute(key);
+      }
+    } else {
+      for (const [prop,key] of [["minlength","min"],["maxlength","max"]]) {
+        const val = state?.attributes?.[key];
+        if (Number.isInteger(val) && val >= 0) input.setAttribute(prop, String(val));
+        else input.removeAttribute(prop);
+      }
+    }
+  }
+  saveProfile() {
+    if (!this.canEdit() || !this.dirty.size) return;
+    const fields = this.get("profile-form").elements;
+    const edits = [...this.dirty].map(([key, raw]) => {
+      const [domain] = PROFILE_FIELDS[key];
+      const input = fields.namedItem(key);
+      const entity = this.entity(domain, `profile_${this.profileSlot}_${key}`);
+      if (!this.live(entity) || !input.checkValidity() || (domain === "number" && !raw.trim())) return null;
+      return { key, domain, entity, value: domain === "number" ? Number(raw) : raw };
+    });
+    if (edits.some((edit) => !edit)) {
+      this.notice("Check the profile fields and their allowed ranges.", "error");
+      return;
+    }
+    return this.run("save", "Saving profile", async () => {
+      for (const { key, domain, entity, value } of edits) {
+        try {
+          await this.call(domain, "set_value", entity, { value });
+          this.dirty.delete(key);
+        } catch (error) {
+          throw new Error("Stopped at " + PROFILE_FIELDS[key][1] + ". Earlier changes may have been saved. " + (error?.message || error));
+        }
+      }
+    });
+  }
+  update() {
+    if (!this.config) return;
+    const active = ACTIVE.has(this.mode());
+    const online = this.online();
+    this.text("title", this.config.title);
+    this.text("status", online ? this.mode().replaceAll("_", " ") : "Offline");
+    this.get("lamp").dataset.mode = active ? "active" : online ? "idle" : "offline";
+    const temp = this.entity("sensor", "heater_temperature");
+    this.text("temp", this.live(temp) ? temp.state : "—");
+    this.text("temp-unit", this.live(temp) ? temp.attributes?.unit_of_measurement || "" : "");
+    this.text("target", "Target " + this.format(this.entity("sensor", "target_temperature")));
+    const battery = this.entity("sensor", "battery");
+    this.text("battery", this.format(battery));
+    const batteryValue = Number(battery?.state);
+    const meter = this.get("battery-bar");
+    meter.hidden = !this.live(battery) || !Number.isFinite(batteryValue);
+    if (!meter.hidden) meter.value = Math.min(100,Math.max(0,batteryValue));
+    this.text("charge", this.format(this.entity("sensor", "charge_state")));
+    const profile = this.entity("select", "heat_profile");
+    const options = profile?.attributes?.options || [];
+    const list = this.get("profile");
+    const signature = JSON.stringify(options);
+    if (signature !== this.profileSignature) {
+      list.replaceChildren(new Option("Select profile", ""), ...options.map((value) => new Option(value,value)));
+      list.options[0].disabled = true;
+      this.profileSignature = signature;
+    }
+    list.disabled = !this.canEdit() || !this.live(profile) || !options.length;
+    if (this.shadowRoot.activeElement !== list && !this.pending.has("profile")) {
+      list.value = options.includes(profile?.state) ? profile.state : "";
+    }
+    this.shadowRoot.querySelectorAll("[data-action]").forEach((button) => {
+      button.disabled = !this.canPress(button.dataset.action);
+    });
+    for (const [id,domain,key,label] of [["lantern","light","lantern","Lantern"],["stealth","switch","stealth_mode","Stealth"]]) {
+      const entity = this.entity(domain,key);
+      const button = this.get(id);
+      button.disabled = !online || !this.live(entity) || this.pending.has(id);
+      this.text(id, label + (this.live(entity) ? " · " + entity.state : " · —"));
+      button.setAttribute("aria-pressed", String(entity?.state === "on"));
+    }
+    const brightness = this.entity("number","led_brightness");
+    const brightnessInput = this.get("brightness");
+    this.syncInput(brightnessInput, brightness);
+    brightnessInput.disabled = !online || !this.live(brightness) || this.pending.has("brightness");
+    this.get("brightness-save").disabled = brightnessInput.disabled;
+    const form = this.get("profile-form");
+    for (const [key,[domain]] of Object.entries(PROFILE_FIELDS)) {
+      const state = this.entity(domain, `profile_${this.profileSlot}_${key}`);
+      const input = form.elements.namedItem(key);
+      this.syncInput(input, state);
+      if (this.dirty.has(key) && this.shadowRoot.activeElement !== input) input.value = this.dirty.get(key);
+      input.disabled = !this.canEdit() || !this.live(state);
+      const unit = state?.attributes?.unit_of_measurement;
+      this.shadowRoot.querySelector(`[data-unit="${key}"]`).textContent = unit ? ` (${unit})` : "";
+    }
+    this.get("slot").disabled = this.pending.has("save");
+    this.get("save").disabled = !this.canEdit() || !this.dirty.size;
+    this.get("discard").disabled = !this.dirty.size || this.pending.has("save");
+    let available = 0;
+    for (const key of Object.keys(DIAGNOSTICS)) {
+      const state = this.entity("sensor", key);
+      const row = this.shadowRoot.querySelector(`[data-stat-row="${key}"]`);
+      row.hidden = !this.live(state);
+      if (!row.hidden) available++;
+      row.querySelector("dd").textContent = this.format(state);
+    }
+    this.get("no-stats").hidden = Boolean(available);
+  }
+}
+if (!customElements.get("puffco-peak-card")) {
+  customElements.define("puffco-peak-card", PuffcoPeakCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type:"puffco-peak-card", name:"Puffco Peak", description:"Puffco Peak status, controls and profile settings." });
+}
