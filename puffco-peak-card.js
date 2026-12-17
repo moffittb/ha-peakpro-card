@@ -54,40 +54,42 @@ const STYLE = `
     border:1px solid #534b3a; border-radius:20px; overflow:hidden; }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
-  .shell { padding:20px; display:grid; gap:17px; }
-  header,.titleline,.row,.statusline { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .shell { padding:20px; display:grid; gap:14px; }
+  header,.row { display:flex; align-items:center; justify-content:space-between; gap:10px; }
   h2 { font-family:Georgia,serif; font-weight:normal; font-size:clamp(24px,6cqi,34px); line-height:1.1; margin:0; }
   .status { display:flex; align-items:center; gap:7px; color:#e7c28a; font-size:12px; text-align:right; }
   .lamp { width:9px; height:9px; border-radius:50%; background:#b3ad99; flex:none; }
   .lamp[data-mode=active] { background:#ffb35d; box-shadow:0 0 9px #f9a747aa; }
   .lamp[data-mode=idle] { background:#cadf98; }
   .lamp[data-mode=offline] { background:#eea295; }
-  .display { background:#111610; border:1px solid #494b36; border-radius:14px; padding:15px;
-    display:grid; grid-template-columns:1.6fr 1fr; align-items:center; gap:12px; }
+  .session-controls { display:grid; gap:12px; background:#171b12; border:1px solid #66694f;
+    border-radius:14px; padding:14px; }
   .dial-label,.label { font-size:11px; text-transform:uppercase; letter-spacing:.1em; color:#d4c4a7; }
-  .reading { color:#e7edaf; font:600 clamp(28px,9cqi,47px)/1.1 ui-monospace,monospace;
+  .readings { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:1px 3px; }
+  .reading,.battery strong { color:#e7edaf; font:600 23px/1.2 ui-monospace,monospace;
     font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .reading small { font-size:.48em; margin-left:3px; }
+  .reading small { font-size:.64em; margin-left:2px; }
   .target,.muted { color:#c8bea9; font-size:12px; }
-  .battery { border-left:1px solid #474e36; padding-left:12px; min-width:0; }
-  .battery strong { color:#dde5ae; font:600 20px ui-monospace,monospace; }
-  progress { width:100%; height:7px; margin:5px 0; accent-color:#c4cf8c; }
+  .battery { border-left:1px solid #565743; padding-left:12px; min-width:0; }
+  progress { display:block; width:100%; height:7px; margin:5px 0; accent-color:#c4cf8c; }
   select,input { background:#20241c; color:#f4ead9; border:1px solid #625a45; border-radius:8px;
     font:inherit; padding:8px; width:100%; min-width:0; min-height:40px; }
   select:disabled,input:disabled,button:disabled { opacity:.47; cursor:default; }
   .profile-control { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:12px; }
-  .preset-values { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0; }
-  .preset-values div { display:grid; gap:4px; background:#292d22; border:1px solid #494936;
-    border-radius:10px; padding:9px 11px; min-width:0; }
-  .preset-values dd { margin:0; font:600 17px ui-monospace,monospace; overflow-wrap:anywhere; }
+  .session-controls .profile-control { grid-template-columns:minmax(0,1fr); gap:6px; }
+  .preset-values { display:grid; grid-template-columns:1fr 1fr; margin:0;
+    border-top:1px solid #4f523b; padding-top:10px; }
+  .preset-values div { display:grid; align-content:start; gap:4px; min-width:0; }
+  .preset-values div + div { border-left:1px solid #4f523b; padding-left:12px; }
+  .preset-values dd { margin:0; color:#f4ead9; font:600 clamp(19px,7cqi,30px)/1.15 ui-monospace,monospace;
+    overflow-wrap:anywhere; }
   .session-panel { display:grid; gap:9px; }
-  .session-time { color:#ead7a7; font:600 21px/1 ui-monospace,monospace; }
+  .session-time { color:#ead7a7; font:600 clamp(25px,8cqi,36px)/1 ui-monospace,monospace; }
   .session-track { height:8px; border-radius:8px; overflow:hidden; background:#494637; }
   .session-fill { height:100%; width:100%; background:linear-gradient(90deg,#acb67d,#f3bc68);
     transform-origin:left; transition:transform .25s linear; }
   .thermal { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:9px;
     padding:9px 11px; border:1px solid #575344; border-radius:10px; color:#ded5c1; }
-  .thermal[data-level=cool] { border-color:#657c53; color:#d2dfa9; }
   .thermal[data-level=warm] { border-color:#8c6c40; color:#f3ce91; }
   .thermal[data-level=hot] { border-color:#a55e51; color:#f5bbb0; }
   .thermal strong { display:block; font-size:13px; }
@@ -98,14 +100,16 @@ const STYLE = `
     border:1px solid #615a47; border-radius:10px; padding:9px 7px; min-height:42px; cursor:pointer;
     display:flex; align-items:center; justify-content:center; gap:7px; }
   button:not(:disabled):hover { filter:brightness(1.18); }
+  .session-buttons { display:grid; gap:8px; }
   button.start { background:#d5b17d; border-color:#e5c499; color:#242117; }
   button.stop { background:#4b2926; border-color:#a16f63; }
   ha-icon { --mdc-icon-size:17px; }
   button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible {
     outline:2px solid #edcb8c; outline-offset:2px; }
   details { border-top:1px solid #56503e; }
-  summary { padding:10px 0 0; cursor:pointer; font-weight:600; color:#e7d6b6; }
-  .details { display:grid; gap:10px; margin-top:10px; }
+  summary { padding:10px 0; cursor:pointer; font-weight:600; color:#e7d6b6; }
+  .secondary-controls .details { display:grid; gap:10px; margin:0 0 10px; }
+  .details { display:grid; gap:10px; }
   .fields { display:grid; gap:9px; grid-template-columns:repeat(2,minmax(0,1fr)); }
   .fields label { display:grid; align-content:start; gap:4px; color:#eddfc5; font-size:12px; }
   .fields label:first-child { grid-column:1/-1; }
@@ -113,9 +117,10 @@ const STYLE = `
   .stats div { display:grid; gap:2px; }
   .stats dt { color:#c8bea9; font-size:12px; }
   .stats dd { margin:0; font-variant-numeric:tabular-nums; }
-  #notice { min-height:1.2em; margin:0; font-size:12px; color:#e8d2aa; }
+  #notice { margin:0; font-size:12px; color:#e8d2aa; }
+  #notice:empty { position:absolute; }
   #notice[data-level=error] { color:#ffb6a9; }
-  @container (max-width:310px) { .shell { padding:13px; } .display { padding:10px; gap:8px; }
+  @container (max-width:310px) { .shell { padding:13px; } .session-controls { padding:11px; }
     .battery { padding-left:8px; } .profile-control { grid-template-columns:1fr; gap:5px; }
     button { gap:4px; } }
 `;
@@ -128,41 +133,58 @@ const statMarkup = Object.entries(DIAGNOSTICS).map(([key,label]) =>
   `<div data-stat-row="${key}"><dt>${label}</dt><dd data-stat="${key}">—</dd></div>`).join("");
 const html = `<style>${STYLE}</style><ha-card><section class="shell">
   <header><h2 id="title"></h2><div class="status"><span class="lamp" id="lamp"></span><span id="status"></span></div></header>
-  <section class="display" aria-label="Live readings">
-    <div><div class="dial-label">Chamber temperature</div><div class="reading"><span id="temp"></span><small id="temp-unit"></small></div><div class="target" id="target"></div></div>
-    <div class="battery"><div class="dial-label">Battery</div><strong id="battery"></strong><progress id="battery-bar" max="100" aria-label="Battery charge"></progress><div class="muted" id="charge"></div></div>
+  <section class="session-controls" aria-label="Session controls">
+    <label class="profile-control" id="profile-control"><span class="label">Heat profile</span><select id="profile"></select></label>
+    <dl class="preset-values" id="preset-values" aria-label="Selected profile settings">
+      <div><dt class="label">Preset temperature</dt><dd id="preset-temp">—</dd></div>
+      <div><dt class="label">Preset duration</dt><dd id="preset-duration">—</dd></div>
+    </dl>
+    <section class="session-panel" id="session-panel" aria-label="Estimated session timer" hidden>
+      <div class="row"><span class="label" id="timer-label"></span><span class="session-time" id="timer-value"></span></div>
+      <div class="session-track" id="timer-track" role="progressbar" aria-label="Estimated session time remaining"
+        aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="session-fill" id="timer-fill"></div></div>
+    </section>
+    <div class="session-buttons">
+      ${actionMarkup[0]}
+      ${actionMarkup[1]}
+      <div class="actions" id="boost-actions" hidden>${actionMarkup.slice(2,4).join("")}</div>
+    </div>
   </section>
-  <div class="thermal" id="thermal">
+  <div class="thermal" id="thermal" hidden>
     <ha-icon id="thermal-icon" icon="mdi:thermometer" aria-hidden="true"></ha-icon>
     <div><strong id="thermal-label"></strong><span class="muted" id="thermal-note"></span></div>
   </div>
-  <label class="profile-control"><span class="label">Heat profile</span><select id="profile"></select></label>
-  <dl class="preset-values" aria-label="Selected profile settings">
-    <div><dt class="label">Preset temperature</dt><dd id="preset-temp">—</dd></div>
-    <div><dt class="label">Preset duration</dt><dd id="preset-duration">—</dd></div>
-  </dl>
-  <section class="session-panel" id="session-panel" aria-label="Estimated session timer" hidden>
-    <div class="row"><span class="label" id="timer-label"></span><span class="session-time" id="timer-value"></span></div>
-    <div class="session-track" id="timer-track" role="progressbar" aria-label="Estimated session time remaining"
-      aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="session-fill" id="timer-fill"></div></div>
+  <section class="readings" aria-label="Live readings">
+    <div>
+      <div class="dial-label">Chamber</div>
+      <div class="reading"><span id="temp"></span><small id="temp-unit"></small></div>
+      <div class="muted" id="cool-reading" hidden>Cool reading</div>
+      <div class="target" id="target" hidden></div>
+    </div>
+    <div class="battery">
+      <div class="dial-label">Battery</div><strong id="battery"></strong>
+      <progress id="battery-bar" max="100" aria-label="Battery charge"></progress>
+      <div class="muted" id="charge"></div>
+    </div>
   </section>
-  <div class="actions">${actionMarkup.slice(0,4).join("")}</div>
-  <details><summary>Device settings</summary><div class="details">
-    <div class="actions"><button type="button" id="lantern"></button><button type="button" id="stealth"></button></div>
-    <form id="brightness-form" class="row"><label for="brightness">LED brightness</label><input id="brightness" type="number" style="max-width:100px"><button type="submit" id="brightness-save">Set</button></form>
-    ${actionMarkup[4]}
-  </div></details>
-  <details><summary>Edit heat profiles</summary><div class="details">
-    <label class="profile-control"><span class="label">Profile slot</span><select id="slot">
-      <option value="1">Slot 1</option><option value="2">Slot 2</option><option value="3">Slot 3</option><option value="4">Slot 4</option>
-    </select></label>
-    <form id="profile-form" class="details"><div class="fields">${fieldsMarkup}</div>
-      <div class="row"><button type="button" id="discard">Discard edits</button><button type="submit" id="save">Save profile</button></div>
-    </form>
-  </div></details>
-  <details><summary>Diagnostics</summary><div class="details">
-    <dl class="stats">${statMarkup}</dl><div class="muted" id="no-stats" hidden>No diagnostic readings available.</div>
-  </div></details>
+  <div class="secondary-controls">
+    <details><summary>Device settings</summary><div class="details">
+      <div class="actions"><button type="button" id="lantern"></button><button type="button" id="stealth"></button></div>
+      <form id="brightness-form" class="row"><label for="brightness">LED brightness</label><input id="brightness" type="number" style="max-width:100px"><button type="submit" id="brightness-save">Set</button></form>
+      ${actionMarkup[4]}
+    </div></details>
+    <details><summary>Edit heat profiles</summary><div class="details">
+      <label class="profile-control"><span class="label">Profile slot</span><select id="slot">
+        <option value="1">Slot 1</option><option value="2">Slot 2</option><option value="3">Slot 3</option><option value="4">Slot 4</option>
+      </select></label>
+      <form id="profile-form" class="details"><div class="fields">${fieldsMarkup}</div>
+        <div class="row"><button type="button" id="discard">Discard edits</button><button type="submit" id="save">Save profile</button></div>
+      </form>
+    </div></details>
+    <details><summary>Diagnostics</summary><div class="details">
+      <dl class="stats">${statMarkup}</dl><div class="muted" id="no-stats" hidden>No diagnostic readings available.</div>
+    </div></details>
+  </div>
   <p id="notice" role="status" aria-live="polite"></p>
 </section></ha-card>`;
 
@@ -457,6 +479,8 @@ class PuffcoPeakCard extends HTMLElement {
       note = "Check the device before handling. This is a chamber reading only.";
     }
     this.get("thermal").dataset.level = level;
+    this.get("thermal").hidden = level === "cool";
+    this.get("cool-reading").hidden = level !== "cool";
     this.get("thermal-icon").setAttribute("icon", level === "hot" ? "mdi:alert-outline" : "mdi:thermometer");
     this.text("thermal-label", label);
     this.text("thermal-note", note);
@@ -467,22 +491,30 @@ class PuffcoPeakCard extends HTMLElement {
     this.syncSession();
     this.updateTimer();
     this.updateThermal();
-    const active = ACTIVE.has(this.mode());
+    const mode = this.mode();
+    const active = ACTIVE.has(mode);
     const online = this.online();
+    const modeLabel = mode === "ready" ? "Session running" : mode.replaceAll("_", " ");
     this.text("title", this.config.title);
-    this.text("status", online ? this.mode().replaceAll("_", " ") : "Offline");
+    this.text("status", online ? modeLabel.charAt(0).toUpperCase() + modeLabel.slice(1) : "Offline");
     this.get("lamp").dataset.mode = active ? "active" : online ? "idle" : "offline";
     const temp = this.entity("sensor", "heater_temperature");
-    this.text("temp", this.live(temp) ? temp.state : "—");
-    this.text("temp-unit", this.live(temp) ? temp.attributes?.unit_of_measurement || "" : "");
-    this.text("target", "Live target " + this.format(this.entity("sensor", "target_temperature")));
+    const chamberValue = Number(temp?.state);
+    const chamberKnown = this.live(temp) && Number.isFinite(chamberValue);
+    this.text("temp", chamberKnown ? String(Math.round(chamberValue)) : "—");
+    this.text("temp-unit", chamberKnown ? temp.attributes?.unit_of_measurement || "" : "");
+    const target = this.entity("sensor", "target_temperature");
+    this.get("target").hidden = !active || !this.live(target);
+    this.text("target", "Live target " + this.format(target));
     const battery = this.entity("sensor", "battery");
-    this.text("battery", this.format(battery));
     const batteryValue = Number(battery?.state);
+    const batteryKnown = this.live(battery) && Number.isFinite(batteryValue);
+    this.text("battery", batteryKnown ? Math.round(batteryValue) + "%" : "—");
     const meter = this.get("battery-bar");
-    meter.hidden = !this.live(battery) || !Number.isFinite(batteryValue);
+    meter.hidden = !batteryKnown;
     if (!meter.hidden) meter.value = Math.min(100,Math.max(0,batteryValue));
-    this.text("charge", this.format(this.entity("sensor", "charge_state")));
+    const charge = this.entity("sensor", "charge_state");
+    this.text("charge", this.live(charge) && charge.state !== "done" ? this.format(charge) : "");
     const profile = this.entity("select", "heat_profile");
     const options = profile?.attributes?.options || [];
     const list = this.get("profile");
@@ -496,6 +528,14 @@ class PuffcoPeakCard extends HTMLElement {
     if (this.shadowRoot.activeElement !== list && !this.pending.has("profile")) {
       list.value = options.includes(profile?.state) ? profile.state : "";
     }
+    this.get("profile-control").hidden = active;
+    this.get("preset-values").hidden = active;
+    this.get("boost-actions").hidden = !BOOSTABLE.has(mode);
+    const startButton = this.shadowRoot.querySelector('[data-action="start"]');
+    const stopButton = this.shadowRoot.querySelector('[data-action="stop"]');
+    startButton.hidden = active;
+    // Keep Stop available if telemetry disappears while the device may be heating.
+    stopButton.hidden = STARTABLE.has(mode) && !this.pending.has("start") && !this.pending.has("stop");
     this.shadowRoot.querySelectorAll("[data-action]").forEach((button) => {
       button.disabled = !this.canPress(button.dataset.action);
     });
