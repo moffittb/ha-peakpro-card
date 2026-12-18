@@ -494,19 +494,20 @@ class PuffcoPeakCard extends HTMLElement {
   updateCharge() {
     const state = this.entity("sensor", "charge_state")?.state;
     const source = this.entity("sensor", "charge_source")?.state;
-    const charging = state === "charging" || state === "topping_up";
+    const charging = source !== "not_charging" && (state === "charging" || state === "topping_up");
     let status;
-    if (charging) status = ["Charging", "mdi:flash"];
-    else if (source === "usb") status = ["Plugged in", "mdi:power-plug"];
-    else if (source === "qi" || source === "power_dock") status = ["On charger", "mdi:battery-charging-wireless"];
+    if (source === "usb") status = [charging ? "Charging via USB" : "Plugged in", "mdi:power-plug"];
+    else if (source === "qi") status = [charging ? "Charging wirelessly" : "On wireless charger", "mdi:battery-charging-wireless"];
+    else if (source === "power_dock") status = [charging ? "Charging on dock" : "On dock", "mdi:battery-charging-wireless"];
     else if (source === "not_charging") status = ["On battery", "mdi:battery"];
+    else if (charging) status = ["Charging", "mdi:flash"];
 
     const line = this.get("charge");
     line.hidden = !status;
-    if (!status) return;
     line.dataset.charging = String(charging);
+    if (!status) return;
     this.text("charge-label", status[0]);
-    this.get("charge-icon").setAttribute("icon", status[1]);
+    this.get("charge-icon").setAttribute("icon", charging ? "mdi:flash" : status[1]);
   }
   update() {
     if (!this.config) return;
