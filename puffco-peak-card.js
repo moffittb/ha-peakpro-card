@@ -71,6 +71,9 @@ const STYLE = `
   .reading small { font-size:.64em; margin-left:2px; }
   .target,.muted { color:#c8bea9; font-size:12px; }
   .battery { border-left:1px solid #565743; padding-left:12px; min-width:0; }
+  #charge { display:flex; align-items:center; gap:4px; color:#cadf98; font-size:12px; }
+  #charge[data-charging=true] { color:#ffb35d; }
+  #charge ha-icon { --mdc-icon-size:14px; }
   progress { display:block; width:100%; height:7px; margin:5px 0; accent-color:#c4cf8c; }
   select,input { background:#20241c; color:#f4ead9; border:1px solid #625a45; border-radius:8px;
     font:inherit; padding:8px; width:100%; min-width:0; min-height:40px; }
@@ -164,7 +167,10 @@ const html = `<style>${STYLE}</style><ha-card><section class="shell">
     <div class="battery">
       <div class="dial-label">Battery</div><strong id="battery"></strong>
       <progress id="battery-bar" max="100" aria-label="Battery charge"></progress>
-      <div class="muted" id="charge"></div>
+      <div id="charge" hidden>
+        <ha-icon id="charge-icon" aria-hidden="true"></ha-icon>
+        <span id="charge-label"></span>
+      </div>
     </div>
   </section>
   <div class="secondary-controls">
@@ -485,6 +491,23 @@ class PuffcoPeakCard extends HTMLElement {
     this.text("thermal-label", label);
     this.text("thermal-note", note);
   }
+  updateCharge() {
+    const state = this.entity("sensor", "charge_state")?.state;
+    const source = this.entity("sensor", "charge_source")?.state;
+    const charging = state === "charging" || state === "topping_up";
+    let status;
+    if (charging) status = ["Charging", "mdi:flash"];
+    else if (source === "usb") status = ["Plugged in", "mdi:power-plug"];
+    else if (source === "qi" || source === "power_dock") status = ["On charger", "mdi:battery-charging-wireless"];
+    else if (source === "not_charging") status = ["On battery", "mdi:battery"];
+
+    const line = this.get("charge");
+    line.hidden = !status;
+    if (!status) return;
+    line.dataset.charging = String(charging);
+    this.text("charge-label", status[0]);
+    this.get("charge-icon").setAttribute("icon", status[1]);
+  }
   update() {
     if (!this.config) return;
     this.updatePreset();
@@ -513,8 +536,7 @@ class PuffcoPeakCard extends HTMLElement {
     const meter = this.get("battery-bar");
     meter.hidden = !batteryKnown;
     if (!meter.hidden) meter.value = Math.min(100,Math.max(0,batteryValue));
-    const charge = this.entity("sensor", "charge_state");
-    this.text("charge", this.live(charge) && charge.state !== "done" ? this.format(charge) : "");
+    this.updateCharge();
     const profile = this.entity("select", "heat_profile");
     const options = profile?.attributes?.options || [];
     const list = this.get("profile");
